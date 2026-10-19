@@ -22,8 +22,20 @@ export default function SplitEditor({
   values,
   onValueChange,
   meId,
+  // When true, the split is driven by each item's owner rather than by a mode:
+  // `itemSplits` holds the derived per-person amounts and `itemsCommon` the
+  // amount being shared across everyone.
+  itemsMode = false,
+  itemSplits = [],
+  itemsCommon = 0,
 }) {
-  const result = computeSplits(total, selectedIds, mode, values);
+  const result = itemsMode
+    ? {
+        splits: itemSplits,
+        valid: total > 0 && selectedIds.length > 0,
+        message: '',
+      }
+    : computeSplits(total, selectedIds, mode, values);
   const byId = Object.fromEntries(result.splits.map((s) => [s.userId, s.amount]));
 
   const setAll = (v) => {
@@ -34,16 +46,18 @@ export default function SplitEditor({
 
   return (
     <div className="space-y-3">
-      <Pills
-        options={SPLIT_MODES.map((m) => ({ id: m.id, label: m.label }))}
-        value={mode}
-        onChange={onModeChange}
-      />
+      {!itemsMode && (
+        <Pills
+          options={SPLIT_MODES.map((m) => ({ id: m.id, label: m.label }))}
+          value={mode}
+          onChange={onModeChange}
+        />
+      )}
 
       <GroupLabel
         action={
           <span className="flex shrink-0 items-center gap-3.5">
-            {mode === 'shares' && (
+            {!itemsMode && mode === 'shares' && (
               <button
                 type="button"
                 onClick={() => setAll(1)}
@@ -65,7 +79,11 @@ export default function SplitEditor({
           </span>
         }
       >
-        {SPLIT_MODES.find((m) => m.id === mode)?.hint}
+        {itemsMode
+          ? itemsCommon > 0
+            ? `Each item's owner pays for it; ${money(itemsCommon, currency)} of common items is split`
+            : "Each item's owner pays for it"
+          : SPLIT_MODES.find((m) => m.id === mode)?.hint}
       </GroupLabel>
 
       <ListGroup>
@@ -97,7 +115,7 @@ export default function SplitEditor({
 
                 <span className="min-w-0 flex-1">
                   <span className="newq  text-ink block truncate text-[14.5px]">{who}</span>
-                  {on && mode !== 'equal' && (
+                  {on && !itemsMode && mode !== 'equal' && (
                     <span className="num block text-[12px] text-ink-3">{money(amt, currency)}</span>
                   )}
                 </span>
@@ -106,7 +124,7 @@ export default function SplitEditor({
               {/* right-hand control per mode */}
               {!on ? (
                 <span className="newq shrink-0 text-[12.5px]">out</span>
-              ) : mode === 'equal' ? (
+              ) : itemsMode || mode === 'equal' ? (
                 <span className="num shrink-0 text-[15px]  text-ink">
                   {money(amt, currency)}
                 </span>

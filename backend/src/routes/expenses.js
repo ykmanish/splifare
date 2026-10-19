@@ -2,7 +2,7 @@ const express = require('express');
 const { Expense, Group } = require('../models');
 const { requireAuth, asyncHandler } = require('../middleware/auth');
 const { HttpError } = require('../middleware/error');
-const { round2, splitsBalance, formatMoney } = require('../utils/money');
+const { round2, allocate, splitsBalance, formatMoney } = require('../utils/money');
 const { notify, logActivity } = require('../utils/feed');
 const { assertReachable } = require('../utils/people');
 const { emitSync } = require('../realtime');
@@ -18,11 +18,51 @@ const toShares = (rows = []) =>
 
 const toItems = (rows = []) =>
   rows
-    .map((r) => ({
-      name: String(r.name || '').trim(),
-      price: round2(r.price),
-    }))
+    .map((r) => {
+      const owner = r.owner ?? r.ownerId ?? null;
+      return {
+        name: String(r.name || '').trim(),
+        price: round2(r.price),
+        owner: owner && String(owner) !== 'undefined' ? String(owner) : null,
+      };
+    })
     .filter((r) => r.name && r.price > 0);
+
+/**
+ * Per-person split derived from item ownership.
+ *
+ * Each item assigned to someone counts entirely towards that person; the rest
+ * ("common") is split evenly across everyone on the expense. `participantIds`
+ * is the set the common part is shared between — an owner who is not among them
+ * falls back to common, so a stale assignment can never send money to someone
+ * the expense is not even split with. Common cents are handed out by the same
+ * largest-remainder method as everywhere else, so the parts sum back exactly.
+ */
+function deriveItemSplits(items, participantIds) {
+  const ids = [...new Set((participantIds || []).map(String))].filter(Boolean);
+  if (!ids.length) return [];
+
+  const totals = new Map(ids.map((id) => [id, 0]));
+  let common = 0;
+
+  for (const item of items) {
+    const price = round2(item.price);
+    if (price <= 0) continue;
+    const owner = item.owner ? String(item.owner) : null;
+    if (owner && totals.has(owner)) {
+      totals.set(owner, round2(totals.get(owner) + price));
+    } else {
+      common = round2(common + price);
+    }
+  }
+
+  if (common > 0) {
+    const parts = allocate(common, ids.map(() => 1));
+    ids.forEach((id, i) => totals.set(id, round2(totals.get(id) + parts[i])));
+  }
+
+  return ids.map((id) => ({ user: id, amount: round2(totals.get(id) || 0) }));
+}
 
 /**
  * Only whoever entered an expense may change or remove it.
@@ -54,15 +94,12 @@ function validate(body) {
   if (!description) throw new HttpError(400, 'Give the expense a name');
 
   const paidBy = toShares(body.paidBy);
-  const splits = toShares(body.splits);
+  let splits = toShares(body.splits);
   if (!paidBy.length) throw new HttpError(400, 'Say who paid');
   if (!splits.length) throw new HttpError(400, 'Pick at least one person to split with');
 
   if (!splitsBalance(amount, paidBy)) {
     throw new HttpError(422, 'Payments do not add up to the total');
-  }
-  if (!splitsBalance(amount, splits)) {
-    throw new HttpError(422, 'The split does not add up to the total');
   }
 
   const items = toItems(body.items);
@@ -77,7 +114,26 @@ function validate(body) {
     }
   }
 
-  return { amount, description, paidBy, splits, items };
+  const splitMode = body.splitMode || 'equal';
+
+  // When the expense is itemised, item ownership — not whatever amounts the
+  // client happened to send — is the source of truth for the split. The people
+  // the common part is shared between are exactly those the client put on the
+  // split, so a person who owns nothing still shows up (carrying their share of
+  // the common items, or zero).
+  if (splitMode === 'items' && items.length) {
+    splits = deriveItemSplits(
+      items,
+      splits.map((s) => s.user),
+    );
+  }
+
+  if (!splits.length) throw new HttpError(400, 'Pick at least one person to split with');
+  if (!splitsBalance(amount, splits)) {
+    throw new HttpError(422, 'The split does not add up to the total');
+  }
+
+  return { amount, description, paidBy, splits, items, splitMode };
 }
 
 router.get(
@@ -97,7 +153,7 @@ router.get(
 router.post(
   '/',
   asyncHandler(async (req, res) => {
-    const { amount, description, paidBy, splits, items } = validate(req.body);
+    const { amount, description, paidBy, splits, items, splitMode } = validate(req.body);
 
     let group = null;
     if (req.body.groupId) {
@@ -124,7 +180,7 @@ router.post(
       category: req.body.category || 'other',
       paidBy,
       splits,
-      splitMode: req.body.splitMode || 'equal',
+      splitMode,
       date: req.body.date ? new Date(req.body.date) : new Date(),
       notes: String(req.body.notes || '').trim(),
       items,
@@ -168,12 +224,13 @@ router.patch(
     if (!expense) throw new HttpError(404, 'Expense not found');
     assertOwner(expense, req.userId, 'edit');
 
-    const { amount, description, paidBy, splits, items } = validate({
+    const { amount, description, paidBy, splits, items, splitMode } = validate({
       amount: req.body.amount ?? expense.amount,
       description: req.body.description ?? expense.description,
       paidBy: req.body.paidBy ?? expense.paidBy,
       splits: req.body.splits ?? expense.splits,
       items: req.body.items ?? expense.items,
+      splitMode: req.body.splitMode ?? expense.splitMode,
     });
 
     // Only newly-named people are gated. Someone already on the expense who
@@ -193,7 +250,7 @@ router.patch(
       splits,
       group: req.body.groupId !== undefined ? req.body.groupId || null : expense.group,
       category: req.body.category ?? expense.category,
-      splitMode: req.body.splitMode ?? expense.splitMode,
+      splitMode,
       date: req.body.date ? new Date(req.body.date) : expense.date,
       notes: req.body.notes !== undefined ? String(req.body.notes).trim() : expense.notes,
       items,

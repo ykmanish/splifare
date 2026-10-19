@@ -132,6 +132,47 @@ export function defaultValuesFor(mode, total, ids) {
 }
 
 /**
+ * Roll an itemised expense up into per-person amounts from each item's owner.
+ *
+ * An item with an `owner` among `participantIds` is carried entirely by that
+ * person; everything else is "common" and split evenly across all participants.
+ * An owner who is not a participant falls back to common, so the amounts always
+ * belong to someone the expense is actually split with. The common cents use
+ * the same largest-remainder `allocate`, so the parts sum back to the total.
+ *
+ * @returns {{ splits: {userId,amount}[], common: number, perHead: number }}
+ */
+export function splitsFromOwners(items, participantIds = []) {
+  const ids = [...new Set(participantIds.filter(Boolean))];
+  const totals = Object.fromEntries(ids.map((id) => [id, 0]));
+  let common = 0;
+
+  for (const item of items) {
+    const price = round2(Number(item.price) || 0);
+    if (price <= 0) continue;
+    const owner = item.owner || null;
+    if (owner && totals[owner] !== undefined) {
+      totals[owner] = round2(totals[owner] + price);
+    } else {
+      common = round2(common + price);
+    }
+  }
+
+  if (common > 0 && ids.length) {
+    const parts = allocate(common, ids.map(() => 1));
+    ids.forEach((id, i) => {
+      totals[id] = round2(totals[id] + parts[i]);
+    });
+  }
+
+  return {
+    splits: ids.map((id) => ({ userId: id, amount: round2(totals[id] || 0) })),
+    common,
+    perHead: ids.length ? round2(common / ids.length) : 0,
+  };
+}
+
+/**
  * Roll a shopping list's per-item assignments up into per-person totals.
  * Each priced item is divided equally among the people it was assigned to.
  */

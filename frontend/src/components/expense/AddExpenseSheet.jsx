@@ -5,6 +5,8 @@ import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   Camera,
+  Check,
+  ChevronDown,
   Loader2,
   Lock,
   Pencil,
@@ -12,6 +14,7 @@ import {
   RotateCcw,
   ScanLine,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import Sheet, { ConfirmSheet } from '@/components/ui/Sheet';
@@ -30,7 +33,7 @@ import { Card } from '@/components/ui/Bits';
 import { AmountInput, Input, Textarea } from '@/components/ui/Field';
 import Picker from '@/components/ui/Picker';
 import DatePicker from '@/components/ui/DatePicker';
-import { PersonChip } from '@/components/ui/Avatar';
+import Avatar, { PersonChip } from '@/components/ui/Avatar';
 import CategoryPicker from './CategoryPicker';
 import SplitEditor from './SplitEditor';
 import { useApp } from '@/store/AppContext';
@@ -40,7 +43,7 @@ import { readExpenseDraft, writeExpenseDraft, clearExpenseDraft } from '@/lib/dr
 import ChatThread from '@/components/engage/ChatThread';
 import { canEditExpense } from '@/lib/permissions';
 import { categoryOf } from '@/lib/categories';
-import { computeSplits, defaultValuesFor } from '@/lib/split';
+import { computeSplits, defaultValuesFor, splitsFromOwners } from '@/lib/split';
 import { firstName, dayLabel, money, splitAmount, CURRENCIES } from '@/lib/format';
 import { rateLabel } from '@/lib/fx';
 import { api } from '@/lib/api';
@@ -80,6 +83,103 @@ function Hint({ children }) {
 }
 
 /**
+ * Per-item "who is this for" control.
+ *
+ * `null` is common — split across everyone on the expense; a person id means
+ * that one person carries the whole item. The options are the people the
+ * expense is split between, so you can only assign an item to someone who is
+ * actually on it.
+ */
+function ItemOwnerPicker({ value, people, meId, onChange }) {
+  const [open, setOpen] = useState(false);
+  const owner = value ? people.find((p) => p.id === value) : null;
+  // An owner who is no longer on the split reads as common until reassigned.
+  const label = owner ? (owner.id === meId ? 'You' : firstName(owner.name)) : 'Common';
+
+  const pick = (id) => {
+    onChange(id);
+    setOpen(false);
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={`Who is this item for? Currently ${label}`}
+        className="flex w-full items-center gap-2 rounded-[12px] bg-surface-2 px-3 py-2 text-left tap hover:bg-surface-3 active:scale-[0.99]"
+      >
+        <span className="newq shrink-0 text-[11px] uppercase tracking-[0.06em] text-ink-3">For</span>
+        {owner ? (
+          <Avatar person={owner} size="xs" />
+        ) : (
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-surface-3 text-ink-3">
+            <Users size={12} strokeWidth={2.4} />
+          </span>
+        )}
+        <span className="newq min-w-0 flex-1 truncate text-[13px] text-ink">
+          {label}
+          {!owner && <span className="text-ink-3"> · split</span>}
+        </span>
+        <ChevronDown size={15} className="shrink-0 text-ink-3" strokeWidth={2.2} />
+      </button>
+
+      <Sheet open={open} onClose={() => setOpen(false)} title="Who is this item for?" padded={false}>
+        <div className="px-5 pb-6">
+          <div className="overflow-hidden rounded-[18px] bg-surface-2">
+            <div className="divide-y divide-line">
+              <button
+                type="button"
+                onClick={() => pick(null)}
+                className="flex w-full items-center gap-3 px-4 py-3.5 text-left tap hover:bg-surface-3"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-3 text-ink-3">
+                  <Users size={17} strokeWidth={2.2} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="newq block truncate text-[15px] text-ink">Common</span>
+                  <span className="newq block truncate text-[12.5px]">
+                    Split between everyone on this expense
+                  </span>
+                </span>
+                <span
+                  className={`grid size-6 shrink-0 place-items-center rounded-full ${
+                    !value ? 'bg-panel text-white' : 'bg-surface-3'
+                  }`}
+                >
+                  {!value && <Check size={13} strokeWidth={3} />}
+                </span>
+              </button>
+
+              {people.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => pick(p.id)}
+                  className="flex w-full items-center gap-3 px-4 py-3.5 text-left tap hover:bg-surface-3"
+                >
+                  <Avatar person={p} size="sm" />
+                  <span className="newq min-w-0 flex-1 truncate text-[15px] text-ink">
+                    {p.id === meId ? 'You' : p.name}
+                  </span>
+                  <span
+                    className={`grid size-6 shrink-0 place-items-center rounded-full ${
+                      value === p.id ? 'bg-panel text-white' : 'bg-surface-3'
+                    }`}
+                  >
+                    {value === p.id && <Check size={13} strokeWidth={3} />}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Sheet>
+    </>
+  );
+}
+
+/**
  * Everything the form holds for one opening of the sheet. Pure, so it can be
  * computed during render when `open` flips rather than in an effect.
  */
@@ -111,8 +211,9 @@ function initialForm({ editing, prefill, groups, me }) {
             id: item.id || uid(),
             name: item.name || '',
             price: item.price ? String(item.price) : '',
+            owner: item.owner || null,
           }))
-        : [{ id: uid(), name: '', price: '' }],
+        : [{ id: uid(), name: '', price: '', owner: null }],
     };
   }
 
@@ -139,7 +240,7 @@ function initialForm({ editing, prefill, groups, me }) {
     // A share can arrive already itemised — a receipt read on the share
     // screen hands its rows straight over.
     itemized: !!prefill.itemized,
-    items: prefill.items?.length ? prefill.items : [{ id: uid(), name: '', price: '' }],
+    items: prefill.items?.length ? prefill.items : [{ id: uid(), name: '', price: '', owner: null }],
   };
 }
 
@@ -179,7 +280,7 @@ export default function AddExpenseSheet({
   const [date, setDate] = useState(() => new Date().toISOString());
   const [notes, setNotes] = useState('');
   const [itemized, setItemized] = useState(false);
-  const [items, setItems] = useState([{ id: 'initial', name: '', price: '' }]);
+  const [items, setItems] = useState([{ id: 'initial', name: '', price: '', owner: null }]);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -358,7 +459,7 @@ export default function AddExpenseSheet({
     setDate(f.date ?? new Date().toISOString());
     setNotes(f.notes ?? '');
     setItemized(!!f.itemized);
-    setItems(f.items?.length ? f.items : [{ id: uid(), name: '', price: '' }]);
+    setItems(f.items?.length ? f.items : [{ id: uid(), name: '', price: '', owner: null }]);
   }
 
   /** Throw the draft away and start from what this opening would have shown. */
@@ -440,10 +541,21 @@ export default function AddExpenseSheet({
     setValues(defaultValuesFor(m, Number(amount) || 0, selectedIds));
   };
 
+  /** Drop item owners who are no longer on the split — they read as common. */
+  const keepOwners = (allowed) => {
+    const ok = new Set(allowed);
+    setItems((rows) =>
+      rows.some((r) => r.owner && !ok.has(r.owner))
+        ? rows.map((r) => (r.owner && !ok.has(r.owner) ? { ...r, owner: null } : r))
+        : rows,
+    );
+  };
+
   const togglePerson = (id) => {
     if (id === '__all__') {
       const next = selectedIds.length === pool.length ? [me.id] : pool.map((p) => p.id);
       setSelectedIds(next);
+      keepOwners(next);
       if (mode !== 'equal') setValues(defaultValuesFor(mode, Number(amount) || 0, next));
       return;
     }
@@ -452,6 +564,7 @@ export default function AddExpenseSheet({
       : [...selectedIds, id];
     if (!next.length) return;
     setSelectedIds(next);
+    keepOwners(next);
     if (mode !== 'equal') setValues(defaultValuesFor(mode, Number(amount) || 0, next));
   };
 
@@ -469,7 +582,29 @@ export default function AddExpenseSheet({
   const validItems = itemRows.filter((item) => item.name && item.price > 0);
   const itemTotal = Number(validItems.reduce((sum, item) => sum + item.price, 0).toFixed(2));
   const total = itemized ? itemTotal : Number(amount) || 0;
-  const split = computeSplits(total, selectedIds, mode, values);
+
+  // The people the expense is split between, in selection order — the options
+  // an item can be assigned to.
+  const splitPeople = useMemo(
+    () => selectedIds.map((id) => people.find((p) => p.id === id)).filter(Boolean),
+    [selectedIds, people],
+  );
+
+  // When itemised, each item's owner drives the split — an owned item is
+  // carried whole by that person, common items are shared evenly. Otherwise the
+  // split comes from the chosen mode (equal / exact / percent / shares).
+  const ownerSplit = useMemo(
+    () => splitsFromOwners(validItems, selectedIds),
+    [validItems, selectedIds],
+  );
+  const split = itemized
+    ? {
+        splits: ownerSplit.splits,
+        valid: total > 0 && selectedIds.length > 0,
+        remaining: 0,
+        message: '',
+      }
+    : computeSplits(total, selectedIds, mode, values);
 
   const errors = {
     amount: total <= 0 ? 'Enter an amount' : '',
@@ -489,13 +624,13 @@ export default function AddExpenseSheet({
   };
 
   const addItem = () => {
-    setItems((rows) => [...rows, { id: uid(), name: '', price: '' }]);
+    setItems((rows) => [...rows, { id: uid(), name: '', price: '', owner: null }]);
   };
 
   const removeItem = (id) => {
     setItems((rows) =>
       rows.length === 1
-        ? [{ id: uid(), name: '', price: '' }]
+        ? [{ id: uid(), name: '', price: '', owner: null }]
         : rows.filter((item) => item.id !== id),
     );
   };
@@ -504,7 +639,7 @@ export default function AddExpenseSheet({
     setItemized((next) => {
       const enabled = !next;
       if (enabled && items.length === 1 && !items[0].name && !items[0].price && description) {
-        setItems([{ id: items[0].id, name: description, price: amount }]);
+        setItems([{ id: items[0].id, name: description, price: amount, owner: null }]);
       }
       if (!enabled && itemTotal > 0) setAmount(String(itemTotal));
       return enabled;
@@ -529,7 +664,14 @@ export default function AddExpenseSheet({
       splitMode: itemized ? 'items' : mode,
       date: new Date(date).toISOString(),
       notes: notes.trim(),
-      items: itemized ? validItems.map(({ name, price }) => ({ name, price })) : [],
+      items: itemized
+        ? validItems.map(({ name, price, owner }) => ({
+            name,
+            price,
+            // Only an owner still on the split is kept; anyone else is common.
+            owner: owner && selectedIds.includes(owner) ? owner : null,
+          }))
+        : [],
     };
 
     setBusy(true);
@@ -727,21 +869,38 @@ export default function AddExpenseSheet({
                 Items
               </GroupLabel>
               <ListGroup>
-                {editing.items.map((item, index) => (
-                  <div key={item.id} className="flex items-center gap-3 px-4 py-3.5">
-                    <span
-                      aria-hidden="true"
-                      className="num grid size-7 shrink-0 place-items-center rounded-full
-                        bg-surface-3 text-[12px] font-medium text-ink"
-                    >
-                      {index + 1}
-                    </span>
-                    <span className="newq min-w-0 flex-1 text-[14.5px] text-ink">{item.name}</span>
-                    <span className="num shrink-0 text-[14.5px] font-medium text-ink">
-                      {money(item.price, own)}
-                    </span>
-                  </div>
-                ))}
+                {editing.items.map((item, index) => {
+                  const ownerPerson = item.owner ? personById(item.owner) : null;
+                  const ownerLabel = item.owner
+                    ? ownerPerson
+                      ? ownerPerson.id === me?.id
+                        ? 'You'
+                        : firstName(ownerPerson.name)
+                      : 'Someone'
+                    : 'Common';
+                  return (
+                    <div key={item.id} className="flex items-center gap-3 px-4 py-3.5">
+                      <span
+                        aria-hidden="true"
+                        className="num grid size-7 shrink-0 place-items-center rounded-full
+                          bg-surface-3 text-[12px] font-medium text-ink"
+                      >
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="newq block truncate text-[14.5px] text-ink">
+                          {item.name}
+                        </span>
+                        <span className="newq block text-[11.5px] text-ink-3">
+                          {item.owner ? `for ${ownerLabel}` : 'Common · split'}
+                        </span>
+                      </span>
+                      <span className="num shrink-0 text-[14.5px] font-medium text-ink">
+                        {money(item.price, own)}
+                      </span>
+                    </div>
+                  );
+                })}
               </ListGroup>
             </div>
           )}
@@ -1177,6 +1336,19 @@ export default function AddExpenseSheet({
                           : 'This one was hard to read — check it.'}
                       </p>
                     )}
+
+                    {/* Who the item is for. Only worth showing once there is
+                        more than one person to choose between. */}
+                    {selectedIds.length > 1 && (item.name || Number(item.price) > 0) && (
+                      <div className="col-span-3 mt-1">
+                        <ItemOwnerPicker
+                          value={item.owner || null}
+                          people={splitPeople}
+                          meId={me?.id}
+                          onChange={(owner) => updateItem(item.id, { owner })}
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
                 <div className="px-4 py-3.5">
@@ -1240,6 +1412,9 @@ export default function AddExpenseSheet({
               values={values}
               onValueChange={(id, v) => setValues((s) => ({ ...s, [id]: v }))}
               meId={me?.id}
+              itemsMode={itemized}
+              itemSplits={ownerSplit.splits}
+              itemsCommon={ownerSplit.common}
             />
           </Section>
 

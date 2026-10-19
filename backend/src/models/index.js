@@ -297,6 +297,13 @@ const expenseItemSchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 120 },
     price: { type: Number, required: true, min: 0 },
+    /**
+     * Who this one item is for. `null` means it is shared ("common") and
+     * split across everyone on the expense; a user id means that person
+     * carries its whole price. Drives the per-person split when the
+     * expense is itemised.
+     */
+    owner: { ...ref('User'), default: null },
   },
   { _id: true },
 );

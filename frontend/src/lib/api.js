@@ -140,6 +140,7 @@ export const normExpense = (e) =>
       id: id(i),
       name: i.name,
       price: Number(i.price) || 0,
+      owner: id(i.owner),
     })),
     createdBy: id(e.createdBy),
     listId: id(e.list),
