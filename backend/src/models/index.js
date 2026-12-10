@@ -382,6 +382,24 @@ const treatSchema = new Schema(
     quantity: { type: Number, default: 0, min: 0 },
     takenCount: { type: Number, default: 0, min: 0 },
     lastTakenAt: { type: Date, default: null },
+    /**
+     * Who took one and when — the most recent entries, capped so a long-lived
+     * stash never grows without bound. `name` is snapshotted at take time so the
+     * log still reads correctly for a taker the viewer is not friends with.
+     */
+    takes: {
+      type: [
+        new Schema(
+          {
+            user: ref('User'),
+            name: { type: String, default: '' },
+            at: { type: Date, default: Date.now },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
   },
   baseOptions,
 );

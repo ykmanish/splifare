@@ -177,6 +177,9 @@ router.post(
     treat.quantity -= 1;
     treat.takenCount += 1;
     treat.lastTakenAt = new Date();
+    // Record who took one and when, keeping only the most recent entries.
+    treat.takes.push({ user: req.userId, name: req.user.name || '', at: treat.lastTakenAt });
+    if (treat.takes.length > 50) treat.takes = treat.takes.slice(-50);
     await treat.save();
 
     const left = treat.quantity;

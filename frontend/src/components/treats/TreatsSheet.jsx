@@ -12,8 +12,22 @@ import Avatar, { AvatarStack, PersonToggle, PersonChip } from '@/components/ui/A
 import { useApp } from '@/store/AppContext';
 import { useToast } from '@/components/ui/Toast';
 import { haptics } from '@/lib/haptics';
-import { firstName } from '@/lib/format';
+import { firstName, relativeTime } from '@/lib/format';
 import { api } from '@/lib/api';
+
+/** Exact day + time for a take, e.g. "11 Dec 2026, 9:55 pm". */
+function takenAt(at) {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
 
 /**
  * The brand mark for a treat.
@@ -91,6 +105,7 @@ export default function TreatsSheet({ open, onClose }) {
   const [adding, setAdding] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [historyId, setHistoryId] = useState(null);
 
   // Live logo preview — resolve the name to a logo as they type, so the real
   // mark shows up before the treat is ever added.
@@ -107,6 +122,7 @@ export default function TreatsSheet({ open, onClose }) {
       setQty(1);
       setShareWith([]);
       setEditing(null);
+      setHistoryId(null);
       setPreview(null);
       setPreviewing(false);
     }
@@ -290,6 +306,12 @@ export default function TreatsSheet({ open, onClose }) {
                         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                         className={`flex items-center gap-2.5 rounded-[18px] bg-surface-2 p-3 ${out ? 'opacity-70' : ''}`}
                       >
+                        <button
+                          type="button"
+                          onClick={() => setHistoryId(treat.id)}
+                          aria-label={`Who took ${treat.name}`}
+                          className="tap flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
                         <TreatLogo treat={treat} />
                         <span className="min-w-0 flex-1">
                           <span className="newq block truncate text-[14.5px] text-ink">{treat.name}</span>
@@ -312,6 +334,7 @@ export default function TreatsSheet({ open, onClose }) {
                             </span>
                           ) : null}
                         </span>
+                        </button>
 
                         <Button
                           type="button"
@@ -353,7 +376,74 @@ export default function TreatsSheet({ open, onClose }) {
         onSave={updateTreat}
         onDelete={deleteTreat}
       />
+
+      <TreatHistorySheet
+        treat={treats.find((t) => t.id === historyId) || null}
+        me={me}
+        peopleById={peopleById}
+        onClose={() => setHistoryId(null)}
+      />
     </>
+  );
+}
+
+/** Tap a treat to see who took one and exactly when, newest first. */
+function TreatHistorySheet({ treat, me, peopleById, onClose }) {
+  const takes = treat ? [...(treat.takes || [])].reverse() : [];
+
+  return (
+    <Sheet open={!!treat} onClose={onClose} size="md">
+      {treat && (
+        <div className="space-y-5">
+          <div className="flex items-center gap-3">
+            <TreatLogo treat={treat} size={52} />
+            <SheetHeader
+              title={treat.name}
+              subtitle={`${treat.quantity} left · taken ${treat.takenCount || 0}×`}
+              className="flex-1"
+            />
+          </div>
+
+          <div>
+            <GroupLabel>Who took one</GroupLabel>
+            {takes.length === 0 ? (
+              <div className="rounded-[18px] bg-surface-2 px-5 py-9 text-center">
+                <span className="mx-auto mb-2.5 grid size-11 place-items-center rounded-full bg-surface-3 text-ink-3">
+                  <Cookie size={20} strokeWidth={2} />
+                </span>
+                <p className="newq text-[13.5px] text-ink">No one's taken one yet</p>
+                <p className="newq mt-1 text-[12px] text-ink-3">Tap “Took one” when you grab a treat.</p>
+              </div>
+            ) : (
+              <ul className="space-y-1.5">
+                {takes.map((t, i) => {
+                  const person = (t.user && peopleById.get(t.user)) || {
+                    id: t.user || `taker-${i}`,
+                    name: t.name || 'Someone',
+                  };
+                  const isMe = me && t.user === me.id;
+                  return (
+                    <li
+                      key={`${t.user || 'x'}-${t.at}-${i}`}
+                      className="flex items-center gap-3 rounded-2xl bg-surface-2 p-2.5"
+                    >
+                      <Avatar person={person} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="newq truncate text-[13.5px] text-ink">
+                          {isMe ? 'You' : person.name} <span className="text-ink-3">took one</span>
+                        </p>
+                        <p className="num text-[11.5px] text-ink-3">{takenAt(t.at)}</p>
+                      </div>
+                      <span className="newq shrink-0 text-[11.5px] text-ink-3">{relativeTime(t.at)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </Sheet>
   );
 }
 

@@ -162,6 +162,11 @@ export const normTreat = (t) =>
     quantity: Number(t.quantity) || 0,
     takenCount: Number(t.takenCount) || 0,
     lastTakenAt: t.lastTakenAt || null,
+    takes: Array.isArray(t.takes)
+      ? t.takes
+          .map((x) => ({ user: x.user ? String(x.user) : '', name: x.name || '', at: x.at }))
+          .filter((x) => x.at)
+      : [],
     createdAt: t.createdAt,
   };
 
