@@ -27,6 +27,33 @@ router.get(
   }),
 );
 
+/**
+ * Preview what a name resolves to — logo, emoji, brand, colour — WITHOUT saving
+ * anything. The add form calls this as the person types so the real logo shows
+ * up before they commit, instead of only appearing once the item is in the list.
+ */
+router.post(
+  '/identify',
+  asyncHandler(async (req, res) => {
+    const name = String(req.body.name || '').trim();
+    if (!name) {
+      res.json({ preview: null });
+      return;
+    }
+    const id = await identifyTreat(name);
+    res.json({
+      preview: {
+        name: id.cleanName || name,
+        brand: id.brand || '',
+        emoji: id.emoji || '🍫',
+        color: id.color || '#7a4b2b',
+        logoUrl: id.logoUrl || '',
+        logoFallbackUrl: id.logoFallbackUrl || '',
+      },
+    });
+  }),
+);
+
 router.post(
   '/',
   asyncHandler(async (req, res) => {

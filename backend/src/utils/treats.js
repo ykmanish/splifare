@@ -27,7 +27,7 @@ const SYSTEM = `You identify a snack, drink or grocery product from a short name
 Return, as JSON:
 - clean_name: a tidy version of what they typed, properly capitalised, at most 40 characters. Never invent a product they did not name.
 - brand: the maker or brand, e.g. "Nestlé", "Cadbury", "PepsiCo". null if you cannot tell.
-- domain: the brand's official website domain for a logo lookup, bare, no scheme or path, e.g. "cadbury.co.uk", "nestle.com", "britannia.co.in". Prefer the brand's main global or Indian site. null if you are not confident.
+- domain: the website domain whose logo best represents THIS product, bare, no scheme or path. Strongly prefer the product's OWN brand site over its parent company — e.g. "kitkat.com" NOT "nestle.com", "twix.com" NOT "mars.com", "oreo.com" NOT "mondelez.com", "pringles.com" NOT "kelloggs.com". For a product with no site of its own, use the closest sub-brand site ("cadbury.co.uk" for Dairy Milk / Silk / Bournville, "lays.com" for a Lay's flavour). For Indian brands use their .in or .co.in site. null if you are not confident.
 - emoji: one emoji that best fits the item (🍫 chocolate, 🍪 biscuit, 🥔 chips, 🍦 ice cream, 🥤 soft drink, 🍬 candy, 🍿 popcorn, 🧁 cake). Always give one.
 - color: the brand's primary colour as #RRGGBB (e.g. KitKat #D70011, Dairy Milk #4E2A84, Lay's #FFD400). If unsure, a pleasant colour that suits the item.
 - found: true only when you recognised a real, specific brand/product and are confident about domain.
@@ -87,9 +87,12 @@ const logosFor = (domain) =>
  * otherwise picks an emoji from a keyword, so the tile always looks deliberate.
  */
 const RULES = [
-  { re: /kit\s?kat/i, brand: 'Nestlé', domain: 'nestle.com', emoji: '🍫', color: '#D70011' },
-  { re: /milky\s?bar/i, brand: 'Nestlé', domain: 'nestle.com', emoji: '🍫', color: '#E8D9B5' },
+  { re: /kit\s?kat/i, brand: 'KitKat', domain: 'kitkat.com', emoji: '🍫', color: '#D70011' },
+  { re: /milky\s?bar/i, brand: 'Milkybar', domain: 'nestle.com', emoji: '🍫', color: '#E8D9B5' },
   { re: /munch|nestl/i, brand: 'Nestlé', domain: 'nestle.com', emoji: '🍫', color: '#D70011' },
+  { re: /twix/i, brand: 'Twix', domain: 'twix.com', emoji: '🍫', color: '#C8102E' },
+  { re: /snickers/i, brand: 'Snickers', domain: 'snickers.com', emoji: '🍫', color: '#3E2723' },
+  { re: /m\s?&?\s?m|maltesers|bounty|mars\s?bar|galaxy/i, brand: 'Mars', domain: 'mms.com', emoji: '🍫', color: '#6D4C41' },
   { re: /dairy\s?milk|cadbury|silk|bournville|5\s?star|perk|gems/i, brand: 'Cadbury', domain: 'cadbury.co.uk', emoji: '🍫', color: '#4E2A84' },
   { re: /oreo/i, brand: 'Oreo', domain: 'oreo.com', emoji: '🍪', color: '#003087' },
   { re: /lay'?s|kurkure|doritos|cheetos|uncle\s?chips/i, brand: "Lay's", domain: 'lays.com', emoji: '🥔', color: '#FFD400' },

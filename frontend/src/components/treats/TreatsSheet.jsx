@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Candy, Cookie, Plus, Trash2, Check } from 'lucide-react';
+import { Candy, Cookie, Plus, Trash2, Check, MoreHorizontal, Loader2 } from 'lucide-react';
 import Sheet from '@/components/ui/Sheet';
 import Button from '@/components/ui/Button';
 import { Input } from '@/components/ui/Field';
@@ -11,14 +11,16 @@ import { SheetHeader, GroupLabel } from '@/components/ui/Blocks';
 import { useApp } from '@/store/AppContext';
 import { useToast } from '@/components/ui/Toast';
 import { haptics } from '@/lib/haptics';
+import { api } from '@/lib/api';
 
 /**
  * The brand mark for a treat.
  *
- * Tries the logo sources the server found, best first, and falls through to
- * the emoji on the brand colour if none load — so a dead logo host or an
- * offline phone still shows a deliberate, branded disc rather than a broken
- * image. The disc itself is a soft wash of the brand colour in both themes.
+ * The image fills the whole disc (object-cover, no padding) so a square brand
+ * icon sits edge-to-edge instead of floating in a boxy white square. It tries
+ * the logo sources the server found, best first, and falls through to the emoji
+ * on the brand colour if none load — so a dead logo host or an offline phone
+ * still shows a deliberate, branded disc rather than a broken image.
  */
 export function TreatLogo({ treat, size = 48 }) {
   const sources = useMemo(
@@ -48,7 +50,7 @@ export function TreatLogo({ treat, size = 48 }) {
           height={size}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="size-full object-contain p-1.5"
+          className="size-full object-cover"
           onError={() => setIdx((i) => i + 1)}
         />
       ) : (
@@ -67,6 +69,8 @@ function leftTone(quantity) {
   return 'text-ink-3';
 }
 
+const EMPTY_PREVIEW = { logoUrl: '', logoFallbackUrl: '', emoji: '🍫', color: '#7a4b2b' };
+
 export default function TreatsSheet({ open, onClose }) {
   const { treats, addTreat, updateTreat, takeTreat, deleteTreat } = useApp();
   const { toast } = useToast();
@@ -77,6 +81,12 @@ export default function TreatsSheet({ open, onClose }) {
   const [busyId, setBusyId] = useState(null);
   const [editing, setEditing] = useState(null);
 
+  // Live logo preview — resolve the name to a logo as they type, so the real
+  // mark shows up before the treat is ever added.
+  const [preview, setPreview] = useState(null);
+  const [previewing, setPreviewing] = useState(false);
+  const reqId = useRef(0);
+
   // Start clean each time the sheet opens.
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
@@ -85,8 +95,36 @@ export default function TreatsSheet({ open, onClose }) {
       setName('');
       setQty(1);
       setEditing(null);
+      setPreview(null);
+      setPreviewing(false);
     }
   }
+
+  useEffect(() => {
+    const clean = name.trim();
+    if (clean.length < 2) {
+      setPreview(null);
+      setPreviewing(false);
+      return;
+    }
+    setPreviewing(true);
+    const myId = ++reqId.current;
+    const timer = setTimeout(async () => {
+      try {
+        const { preview: p } = await api.identifyTreat(clean);
+        if (myId === reqId.current) setPreview(p || null);
+      } catch {
+        if (myId === reqId.current) setPreview(null);
+      } finally {
+        if (myId === reqId.current) setPreviewing(false);
+      }
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [name]);
+
+  const previewTreat = preview
+    ? { logoUrl: preview.logoUrl, logoFallbackUrl: preview.logoFallbackUrl, emoji: preview.emoji, color: preview.color }
+    : EMPTY_PREVIEW;
 
   const total = treats.reduce((sum, t) => sum + t.quantity, 0);
 
@@ -101,6 +139,7 @@ export default function TreatsSheet({ open, onClose }) {
       toast({ title: 'Added to the stash', description: `${treat.emoji} ${treat.name} · ${treat.quantity}` });
       setName('');
       setQty(1);
+      setPreview(null);
     } catch (err) {
       haptics.error();
       toast({ tone: 'error', title: 'Could not add that', description: err.message });
@@ -144,24 +183,36 @@ export default function TreatsSheet({ open, onClose }) {
           <form onSubmit={onAdd}>
             <GroupLabel>Add to the stash</GroupLabel>
             <div className="rounded-[20px] bg-surface-2 p-3">
-              <Input
-                aria-label="Treat name"
-                placeholder="KitKat Mini, Dairy Milk Silk…"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
+              <div className="flex items-center gap-3">
+                <span className="relative">
+                  <TreatLogo treat={previewTreat} size={46} />
+                  {previewing && (
+                    <span className="absolute -bottom-1 -right-1 grid size-5 place-items-center rounded-full bg-surface ring-1 ring-black/5">
+                      <Loader2 size={12} className="animate-spin text-ink-3" />
+                    </span>
+                  )}
+                </span>
+                <Input
+                  aria-label="Treat name"
+                  placeholder="KitKat Mini, Dairy Milk Silk…"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="flex-1"
+                />
+              </div>
+
+              {preview?.brand && (
+                <p className="newq mt-2 px-1 text-[12px] text-ink-3">
+                  Looks like <span className="text-ink">{preview.brand}</span> {preview.emoji}
+                </p>
+              )}
+
               <div className="mt-3 flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2">
                   <span className="newq text-[12.5px] text-ink-3">How many</span>
                   <Stepper value={qty} onChange={setQty} min={1} max={9999} label="quantity" />
                 </span>
-                <Button
-                  type="submit"
-                  size="md"
-                  icon={Plus}
-                  loading={adding}
-                  disabled={!name.trim()}
-                >
+                <Button type="submit" size="md" icon={Plus} loading={adding} disabled={!name.trim()}>
                   Add
                 </Button>
               </div>
@@ -195,23 +246,16 @@ export default function TreatsSheet({ open, onClose }) {
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.96 }}
                         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-                        className={`flex items-center gap-3 rounded-[18px] bg-surface-2 p-3 ${out ? 'opacity-70' : ''}`}
+                        className={`flex items-center gap-2.5 rounded-[18px] bg-surface-2 p-3 ${out ? 'opacity-70' : ''}`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => setEditing(treat)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left tap"
-                          aria-label={`Edit ${treat.name}`}
-                        >
-                          <TreatLogo treat={treat} />
-                          <span className="min-w-0 flex-1">
-                            <span className="newq block truncate text-[14.5px] text-ink">{treat.name}</span>
-                            <span className={`num block text-[12px] ${leftTone(treat.quantity)}`}>
-                              {out ? 'Out of stock' : `${treat.quantity} left`}
-                              {treat.brand ? <span className="newq text-ink-3"> · {treat.brand}</span> : null}
-                            </span>
+                        <TreatLogo treat={treat} />
+                        <span className="min-w-0 flex-1">
+                          <span className="newq block truncate text-[14.5px] text-ink">{treat.name}</span>
+                          <span className={`num block text-[12px] ${leftTone(treat.quantity)}`}>
+                            {out ? 'Out of stock' : `${treat.quantity} left`}
+                            {treat.brand ? <span className="newq text-ink-3"> · {treat.brand}</span> : null}
                           </span>
-                        </button>
+                        </span>
 
                         <Button
                           type="button"
@@ -225,6 +269,15 @@ export default function TreatsSheet({ open, onClose }) {
                         >
                           {out ? 'Out' : 'Took one'}
                         </Button>
+
+                        <button
+                          type="button"
+                          onClick={() => setEditing(treat)}
+                          aria-label={`Edit or remove ${treat.name}`}
+                          className="tap grid size-9 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-surface-3 hover:text-ink"
+                        >
+                          <MoreHorizontal size={18} strokeWidth={2.2} />
+                        </button>
                       </motion.li>
                     );
                   })}

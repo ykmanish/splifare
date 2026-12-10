@@ -396,6 +396,7 @@ export const api = {
 
   /* treats — personal snack stash */
   treats: () => get('/treats'),
+  identifyTreat: (name) => post('/treats/identify', { name }),
   createTreat: (body) => post('/treats', body),
   updateTreat: (tid, body) => patch(`/treats/${tid}`, body),
   takeTreat: (tid) => post(`/treats/${tid}/take`),
