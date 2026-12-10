@@ -151,6 +151,8 @@ export const normExpense = (e) =>
 export const normTreat = (t) =>
   t && {
     id: id(t),
+    owner: t.owner ? String(t.owner) : '',
+    sharedWith: Array.isArray(t.sharedWith) ? t.sharedWith.map(String) : [],
     name: t.name,
     brand: t.brand || '',
     emoji: t.emoji || '🍫',

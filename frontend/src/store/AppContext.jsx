@@ -768,9 +768,9 @@ export function AppProvider({ children }) {
         await refresh(['expenses', 'activity']);
       },
 
-      /* ---- treats (personal snack stash) ---- */
-      addTreat: async ({ name, quantity }) => {
-        const { treat } = await api.createTreat({ name, quantity });
+      /* ---- treats (a snack stash, optionally shared with friends) ---- */
+      addTreat: async ({ name, quantity, sharedWith }) => {
+        const { treat } = await api.createTreat({ name, quantity, sharedWith });
         await refresh(['treats']);
         return normTreat(treat);
       },

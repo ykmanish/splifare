@@ -2,15 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Candy, Cookie, Plus, Trash2, Check, MoreHorizontal, Loader2 } from 'lucide-react';
+import { Candy, Cookie, Plus, Trash2, Check, MoreHorizontal, Loader2, Users } from 'lucide-react';
 import Sheet from '@/components/ui/Sheet';
 import Button from '@/components/ui/Button';
 import { Input } from '@/components/ui/Field';
 import { Stepper } from '@/components/ui/Controls';
 import { SheetHeader, GroupLabel } from '@/components/ui/Blocks';
+import Avatar, { AvatarStack, PersonToggle, PersonChip } from '@/components/ui/Avatar';
 import { useApp } from '@/store/AppContext';
 import { useToast } from '@/components/ui/Toast';
 import { haptics } from '@/lib/haptics';
+import { firstName } from '@/lib/format';
 import { api } from '@/lib/api';
 
 /**
@@ -72,11 +74,20 @@ function leftTone(quantity) {
 const EMPTY_PREVIEW = { logoUrl: '', logoFallbackUrl: '', emoji: '🍫', color: '#7a4b2b' };
 
 export default function TreatsSheet({ open, onClose }) {
-  const { treats, addTreat, updateTreat, takeTreat, deleteTreat } = useApp();
+  const { treats, friends, me, addTreat, updateTreat, takeTreat, deleteTreat } = useApp();
   const { toast } = useToast();
+
+  // Resolve a treat's owner / shared friends to people for avatars and names.
+  const peopleById = useMemo(() => {
+    const map = new Map();
+    if (me) map.set(me.id, me);
+    for (const f of friends) map.set(f.id, f);
+    return map;
+  }, [friends, me]);
 
   const [name, setName] = useState('');
   const [qty, setQty] = useState(1);
+  const [shareWith, setShareWith] = useState([]);
   const [adding, setAdding] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -94,6 +105,7 @@ export default function TreatsSheet({ open, onClose }) {
     if (open) {
       setName('');
       setQty(1);
+      setShareWith([]);
       setEditing(null);
       setPreview(null);
       setPreviewing(false);
@@ -128,17 +140,22 @@ export default function TreatsSheet({ open, onClose }) {
 
   const total = treats.reduce((sum, t) => sum + t.quantity, 0);
 
+  function toggleShare(id) {
+    setShareWith((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  }
+
   async function onAdd(e) {
     e?.preventDefault?.();
     const clean = name.trim();
     if (!clean || adding) return;
     setAdding(true);
     try {
-      const treat = await addTreat({ name: clean, quantity: qty });
+      const treat = await addTreat({ name: clean, quantity: qty, sharedWith: shareWith });
       haptics.success();
       toast({ title: 'Added to the stash', description: `${treat.emoji} ${treat.name} · ${treat.quantity}` });
       setName('');
       setQty(1);
+      setShareWith([]);
       setPreview(null);
     } catch (err) {
       haptics.error();
@@ -207,6 +224,26 @@ export default function TreatsSheet({ open, onClose }) {
                 </p>
               )}
 
+              {/* share-with picker — only when you have friends to share with */}
+              {friends.length > 0 && (
+                <div className="mt-3">
+                  <p className="newq mb-1.5 px-1 text-[12px] text-ink-3">
+                    Share with{' '}
+                    {shareWith.length > 0 && <span className="text-ink">· {shareWith.length}</span>}
+                  </p>
+                  <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+                    {friends.map((f) => (
+                      <PersonChip
+                        key={f.id}
+                        person={f}
+                        selected={shareWith.includes(f.id)}
+                        onClick={() => toggleShare(f.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="mt-3 flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2">
                   <span className="newq text-[12.5px] text-ink-3">How many</span>
@@ -238,6 +275,11 @@ export default function TreatsSheet({ open, onClose }) {
                 <AnimatePresence initial={false}>
                   {treats.map((treat) => {
                     const out = treat.quantity <= 0;
+                    const isOwner = !treat.owner || treat.owner === me?.id;
+                    const owner = peopleById.get(treat.owner);
+                    const sharedPeople = (treat.sharedWith || [])
+                      .map((id) => peopleById.get(id))
+                      .filter(Boolean);
                     return (
                       <motion.li
                         key={treat.id}
@@ -255,6 +297,20 @@ export default function TreatsSheet({ open, onClose }) {
                             {out ? 'Out of stock' : `${treat.quantity} left`}
                             {treat.brand ? <span className="newq text-ink-3"> · {treat.brand}</span> : null}
                           </span>
+
+                          {!isOwner && owner ? (
+                            <span className="mt-1 flex items-center gap-1.5">
+                              <Avatar person={owner} size="xs" />
+                              <span className="newq text-[11.5px] text-ink-3">from {firstName(owner.name)}</span>
+                            </span>
+                          ) : isOwner && sharedPeople.length > 0 ? (
+                            <span className="mt-1 flex items-center gap-1.5">
+                              <AvatarStack people={sharedPeople} size="xs" max={3} />
+                              <span className="newq text-[11.5px] text-ink-3">
+                                shared with {sharedPeople.length}
+                              </span>
+                            </span>
+                          ) : null}
                         </span>
 
                         <Button
@@ -270,14 +326,16 @@ export default function TreatsSheet({ open, onClose }) {
                           {out ? 'Out' : 'Took one'}
                         </Button>
 
-                        <button
-                          type="button"
-                          onClick={() => setEditing(treat)}
-                          aria-label={`Edit or remove ${treat.name}`}
-                          className="tap grid size-9 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-surface-3 hover:text-ink"
-                        >
-                          <MoreHorizontal size={18} strokeWidth={2.2} />
-                        </button>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => setEditing(treat)}
+                            aria-label={`Edit or remove ${treat.name}`}
+                            className="tap grid size-9 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-surface-3 hover:text-ink"
+                          >
+                            <MoreHorizontal size={18} strokeWidth={2.2} />
+                          </button>
+                        )}
                       </motion.li>
                     );
                   })}
@@ -290,6 +348,7 @@ export default function TreatsSheet({ open, onClose }) {
 
       <EditTreatSheet
         treat={editing}
+        friends={friends}
         onClose={() => setEditing(null)}
         onSave={updateTreat}
         onDelete={deleteTreat}
@@ -298,11 +357,12 @@ export default function TreatsSheet({ open, onClose }) {
   );
 }
 
-/** A small editor for one treat: rename, correct the count, or remove it. */
-function EditTreatSheet({ treat, onClose, onSave, onDelete }) {
+/** A small editor for one treat: rename, correct the count, reshare, or remove. */
+function EditTreatSheet({ treat, friends, onClose, onSave, onDelete }) {
   const { toast } = useToast();
   const [name, setName] = useState('');
   const [qty, setQty] = useState(0);
+  const [shareWith, setShareWith] = useState([]);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
 
@@ -311,9 +371,18 @@ function EditTreatSheet({ treat, onClose, onSave, onDelete }) {
     setSeen(treat.id);
     setName(treat.name);
     setQty(treat.quantity);
+    setShareWith(treat.sharedWith || []);
     setConfirm(false);
   }
   if (!treat && seen !== null) setSeen(null);
+
+  function toggleShare(id) {
+    setShareWith((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  }
+
+  function sameShare(a, b) {
+    return a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  }
 
   async function save() {
     const clean = name.trim();
@@ -322,6 +391,7 @@ function EditTreatSheet({ treat, onClose, onSave, onDelete }) {
     try {
       const patch = { quantity: qty };
       if (clean !== treat.name) patch.name = clean;
+      if (!sameShare(shareWith, treat.sharedWith || [])) patch.sharedWith = shareWith;
       await onSave(treat.id, patch);
       haptics.tap();
       onClose();
@@ -353,7 +423,7 @@ function EditTreatSheet({ treat, onClose, onSave, onDelete }) {
         <div className="space-y-6">
           <div className="flex items-center gap-3">
             <TreatLogo treat={treat} size={52} />
-            <SheetHeader title="Edit treat" subtitle={treat.brand || 'Rename, restock or remove'} className="flex-1" />
+            <SheetHeader title="Edit treat" subtitle={treat.brand || 'Rename, restock, share or remove'} className="flex-1" />
           </div>
 
           <div>
@@ -368,6 +438,31 @@ function EditTreatSheet({ treat, onClose, onSave, onDelete }) {
             <GroupLabel>In stock</GroupLabel>
             <Stepper value={qty} onChange={setQty} min={0} max={9999} label="quantity" />
           </div>
+
+          {friends.length > 0 && (
+            <div>
+              <GroupLabel
+                action={
+                  <span className="newq flex items-center gap-1 text-[12px] text-ink-3">
+                    <Users size={13} /> {shareWith.length}
+                  </span>
+                }
+              >
+                Shared with
+              </GroupLabel>
+              <div className="space-y-1.5">
+                {friends.map((f) => (
+                  <PersonToggle
+                    key={f.id}
+                    person={f}
+                    selected={shareWith.includes(f.id)}
+                    onToggle={toggleShare}
+                    subtitle={shareWith.includes(f.id) ? 'Can see it and take one' : undefined}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
           {confirm ? (
             <div className="rounded-[16px] bg-blush p-4">

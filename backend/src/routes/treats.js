@@ -9,12 +9,43 @@ const { emitSync } = require('../realtime');
 const router = express.Router();
 router.use(requireAuth);
 
-/** Treats are a personal stash — a whole-number count, never negative. */
+/** A whole-number count, never negative. */
 const qty = (value) => Math.max(0, Math.min(100000, Math.round(Number(value) || 0)));
 
-/** Pull the one treat that belongs to this caller, or 404. */
+/**
+ * The friends a treat may be shared with: confirmed friends of the owner only,
+ * de-duplicated, never the owner themselves. Anything else in the list — a
+ * stranger's id, a stale id — is quietly dropped, so sharing a stash can never
+ * leak it to someone you are not actually friends with.
+ */
+const shareIds = (list, user) => {
+  const friends = new Set((user.friends || []).map(String));
+  const self = String(user._id);
+  const seen = new Set();
+  const out = [];
+  for (const v of Array.isArray(list) ? list : []) {
+    const s = String(v);
+    if (friends.has(s) && s !== self && !seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  }
+  return out;
+};
+
+/** Everyone on a stash: the owner and every friend it is shared with. */
+const participants = (treat) => [String(treat.owner), ...(treat.sharedWith || []).map(String)];
+
+/** The one treat this caller owns, or 404 — used for manage (edit/reshare/delete). */
 async function mine(id, userId) {
   const treat = await Treat.findOne({ _id: id, owner: userId });
+  if (!treat) throw new HttpError(404, 'That treat is not in your stash');
+  return treat;
+}
+
+/** The one treat this caller can see — owns it, or it is shared with them. */
+async function visibleToMe(id, userId) {
+  const treat = await Treat.findOne({ _id: id, $or: [{ owner: userId }, { sharedWith: userId }] });
   if (!treat) throw new HttpError(404, 'That treat is not in your stash');
   return treat;
 }
@@ -22,7 +53,9 @@ async function mine(id, userId) {
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const treats = await Treat.find({ owner: req.userId }).sort({ createdAt: -1 });
+    const treats = await Treat.find({
+      $or: [{ owner: req.userId }, { sharedWith: req.userId }],
+    }).sort({ createdAt: -1 });
     res.json({ treats: treats.map((t) => t.toJSON()) });
   }),
 );
@@ -61,9 +94,11 @@ router.post(
     if (!name) throw new HttpError(400, 'Give the treat a name');
 
     const id = await identifyTreat(name);
+    const sharedWith = shareIds(req.body.sharedWith, req.user);
 
     const treat = await Treat.create({
       owner: req.userId,
+      sharedWith,
       name: id.cleanName || name,
       brand: id.brand || '',
       emoji: id.emoji || '🍫',
@@ -73,7 +108,20 @@ router.post(
       quantity: qty(req.body.quantity),
     });
 
-    emitSync([req.userId], ['treats']);
+    // Let the friends it was shared with know they are now on the stash.
+    if (sharedWith.length) {
+      await notify({
+        recipients: sharedWith,
+        actor: req.userId,
+        type: 'treat_taken',
+        title: `${req.user.name} shared a treat`,
+        body: `${treat.emoji} ${treat.name} — you can take one too`,
+        entityType: 'treat',
+        entityId: String(treat._id),
+      });
+    }
+
+    emitSync(participants(treat), ['treats']);
     res.status(201).json({ treat: treat.toJSON() });
   }),
 );
@@ -82,6 +130,9 @@ router.patch(
   '/:id',
   asyncHandler(async (req, res) => {
     const treat = await mine(req.params.id, req.userId);
+    // Capture who is on the stash now, so anyone dropped by a reshare also gets
+    // their list refreshed (the treat should vanish for them).
+    const before = participants(treat);
 
     // Re-identify only when the name actually changes, so a quantity edit never
     // spends a model call or risks swapping a logo the person is happy with.
@@ -102,24 +153,25 @@ router.patch(
     }
 
     if (req.body.quantity !== undefined) treat.quantity = qty(req.body.quantity);
+    if (req.body.sharedWith !== undefined) treat.sharedWith = shareIds(req.body.sharedWith, req.user);
 
     await treat.save();
-    emitSync([req.userId], ['treats']);
+    emitSync([...new Set([...before, ...participants(treat)])], ['treats']);
     res.json({ treat: treat.toJSON() });
   }),
 );
 
 /**
- * Take one to eat: drop the count by one and let friends know.
+ * Take one to eat: drop the count by one and let the rest of the stash know.
  *
- * The notification is the point — a shared stash means the others should know
- * the box is going down. Friends only; a treat is personal, so nobody else can
- * see the stash itself, just the heads-up and the activity line.
+ * Anyone on the stash — the owner or a friend it is shared with — can take one.
+ * The notification is the point: everyone else on the stash should know the box
+ * is going down. People not on the stash see nothing; it is not theirs.
  */
 router.post(
   '/:id/take',
   asyncHandler(async (req, res) => {
-    const treat = await mine(req.params.id, req.userId);
+    const treat = await visibleToMe(req.params.id, req.userId);
     if (treat.quantity <= 0) throw new HttpError(409, 'There are none of those left');
 
     treat.quantity -= 1;
@@ -128,12 +180,13 @@ router.post(
     await treat.save();
 
     const left = treat.quantity;
-    const friends = (req.user.friends || []).map(String);
     const leftText = left === 0 ? 'that was the last one' : `${left} left`;
+    const everyone = participants(treat);
+    const others = everyone.filter((id) => id !== String(req.userId));
 
-    if (friends.length) {
+    if (others.length) {
       await notify({
-        recipients: friends,
+        recipients: others,
         actor: req.userId,
         type: 'treat_taken',
         title: `${req.user.name} grabbed a treat`,
@@ -144,7 +197,7 @@ router.post(
     }
 
     await logActivity({
-      audience: [req.userId, ...friends],
+      audience: everyone,
       actor: req.userId,
       type: 'treat_taken',
       text: `**${req.user.name}** took **${treat.name}** ${treat.emoji} · ${leftText}`,
@@ -152,7 +205,7 @@ router.post(
       entityId: String(treat._id),
     });
 
-    emitSync([req.userId], ['treats']);
+    emitSync(everyone, ['treats']);
     res.json({ treat: treat.toJSON() });
   }),
 );
@@ -161,8 +214,9 @@ router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
     const treat = await mine(req.params.id, req.userId);
+    const everyone = participants(treat);
     await treat.deleteOne();
-    emitSync([req.userId], ['treats']);
+    emitSync(everyone, ['treats']);
     res.json({ ok: true });
   }),
 );

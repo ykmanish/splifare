@@ -366,6 +366,12 @@ expenseSchema.pre('validate', function setParticipants() {
 const treatSchema = new Schema(
   {
     owner: { ...ref('User'), required: true, index: true },
+    /**
+     * Friends the owner shares this stash with. A shared friend sees the treat
+     * in their own Treats sheet and can take one from it (which notifies
+     * everyone else on the stash); only the owner can edit, reshare or delete.
+     */
+    sharedWith: { type: [ref('User')], default: [], index: true },
     name: { type: String, required: true, trim: true, maxlength: 80 },
     brand: { type: String, default: '', trim: true, maxlength: 80 },
     emoji: { type: String, default: '🍫', maxlength: 8 },
