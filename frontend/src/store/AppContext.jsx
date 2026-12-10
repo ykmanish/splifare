@@ -17,6 +17,7 @@ import {
   normUser,
   normGroup,
   normExpense,
+  normTreat,
   normSettlement,
   normList,
   normNotification,
@@ -99,6 +100,7 @@ const EMPTY = {
   expenses: [],
   settlements: [],
   lists: [],
+  treats: [],
   notifications: [],
   activity: [],
   incoming: [],
@@ -162,6 +164,7 @@ export function AppProvider({ children }) {
         expenses,
         settlements,
         lists,
+        treats,
         notifications,
         activity,
         requests,
@@ -172,6 +175,8 @@ export function AppProvider({ children }) {
           api.expenses(),
           api.settlements(),
           api.lists(),
+          // Resilient: an older server with no /treats yet must not break load.
+          api.treats().catch(() => ({ treats: [] })),
           api.notifications(),
           api.activity(),
           api.friendRequests(),
@@ -188,6 +193,7 @@ export function AppProvider({ children }) {
         expenses: expenses.expenses.map(normExpense),
         settlements: settlements.settlements.map(normSettlement),
         lists: lists.lists.map(normList),
+        treats: (treats.treats || []).map(normTreat),
         notifications: notifications.notifications.map(normNotification),
         activity: activity.activity.map(normActivity),
         incoming: requests.incoming.map(normFriendRequest),
@@ -248,6 +254,7 @@ export function AppProvider({ children }) {
         settlements: () =>
           api.settlements().then((r) => ({ settlements: r.settlements.map(normSettlement) })),
         lists: () => api.lists().then((r) => ({ lists: r.lists.map(normList) })),
+        treats: () => api.treats().then((r) => ({ treats: (r.treats || []).map(normTreat) })),
         notifications: () =>
           api.notifications().then((r) => ({
             notifications: r.notifications.map(normNotification),
@@ -759,6 +766,29 @@ export function AppProvider({ children }) {
       deleteExpense: async (eid) => {
         await api.deleteExpense(eid);
         await refresh(['expenses', 'activity']);
+      },
+
+      /* ---- treats (personal snack stash) ---- */
+      addTreat: async ({ name, quantity }) => {
+        const { treat } = await api.createTreat({ name, quantity });
+        await refresh(['treats']);
+        return normTreat(treat);
+      },
+      updateTreat: async (tid, patch) => {
+        const { treat } = await api.updateTreat(tid, patch);
+        await refresh(['treats']);
+        return normTreat(treat);
+      },
+      takeTreat: async (tid) => {
+        const { treat } = await api.takeTreat(tid);
+        // The count dropped locally at once; the feed and any friends' badges
+        // follow on the next tick.
+        await refresh(['treats', 'activity', 'notifications']);
+        return normTreat(treat);
+      },
+      deleteTreat: async (tid) => {
+        await api.deleteTreat(tid);
+        await refresh(['treats']);
       },
 
       /* ---- settlements ---- */

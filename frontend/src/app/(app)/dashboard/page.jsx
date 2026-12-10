@@ -9,6 +9,7 @@ import {
   Wallet,
   ShoppingBasket,
   UsersRound,
+  Candy,
   Check,
   Sparkles,
   ArrowDownLeft,
@@ -35,6 +36,7 @@ import { money, firstName, splitAmount, CURRENCIES } from '@/lib/format';
 import { isInvolved, shareOf } from '@/lib/balances';
 import { canEditExpense } from '@/lib/permissions';
 import FxNote from '@/components/ui/FxNote';
+import TreatsSheet from '@/components/treats/TreatsSheet';
 
 const EASE = [0.16, 1, 0.3, 1];
 const SPRING = { type: 'spring', damping: 26, stiffness: 320 };
@@ -90,6 +92,7 @@ export default function DashboardPage() {
   const { openExpense, viewExpense, editExpense, openSettle } = useUI();
   /** Who a nudge is in flight for, so the row can show it working. */
   const [nudging, setNudging] = useState(null);
+  const [treatsOpen, setTreatsOpen] = useState(false);
   const { toast } = useToast();
   const router = useRouter();
 
@@ -201,6 +204,7 @@ export default function DashboardPage() {
        which is the wrong default for a nav tile — you cannot get to the list
        without dismissing something you did not ask for. */
     { id: 'list', label: 'List', icon: ShoppingBasket, href: '/lists' },
+    { id: 'treats', label: 'Treats', icon: Candy, onClick: () => setTreatsOpen(true) },
     { id: 'group', label: 'Group', icon: UsersRound, href: '/groups' },
   ];
 
@@ -573,6 +577,8 @@ export default function DashboardPage() {
         confirmLabel={confirm?.confirmLabel || 'Delete'}
         danger
       />
+
+      <TreatsSheet open={treatsOpen} onClose={() => setTreatsOpen(false)} />
     </Page>
   );
 }

@@ -5,6 +5,7 @@ const { emitSync, emitNotification } = require('../realtime');
 /** Where a notification of this shape should open in the app. */
 function routeFor(type, entityType, entityId) {
   if (type === 'friend_request') return '/friends';
+  if (type === 'treat_taken' || entityType === 'treat') return '/dashboard';
   if (entityType === 'group' && entityId) return `/groups/${entityId}`;
   if (entityType === 'friend' && entityId) return `/friends/${entityId}`;
   if (entityType === 'list' && entityId) return `/lists/${entityId}`;

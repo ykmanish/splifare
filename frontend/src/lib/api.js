@@ -148,6 +148,21 @@ export const normExpense = (e) =>
     createdAt: e.createdAt,
   };
 
+export const normTreat = (t) =>
+  t && {
+    id: id(t),
+    name: t.name,
+    brand: t.brand || '',
+    emoji: t.emoji || '🍫',
+    color: t.color || '#7a4b2b',
+    logoUrl: t.logoUrl || '',
+    logoFallbackUrl: t.logoFallbackUrl || '',
+    quantity: Number(t.quantity) || 0,
+    takenCount: Number(t.takenCount) || 0,
+    lastTakenAt: t.lastTakenAt || null,
+    createdAt: t.createdAt,
+  };
+
 export const normSettlement = (s) =>
   s && {
     id: id(s),
@@ -378,6 +393,13 @@ export const api = {
   createExpense: (body) => post('/expenses', body),
   updateExpense: (eid, body) => patch(`/expenses/${eid}`, body),
   deleteExpense: (eid) => del(`/expenses/${eid}`),
+
+  /* treats — personal snack stash */
+  treats: () => get('/treats'),
+  createTreat: (body) => post('/treats', body),
+  updateTreat: (tid, body) => patch(`/treats/${tid}`, body),
+  takeTreat: (tid) => post(`/treats/${tid}/take`),
+  deleteTreat: (tid) => del(`/treats/${tid}`),
 
   /* settlements */
   settlements: () => get('/settlements'),

@@ -351,6 +351,36 @@ expenseSchema.pre('validate', function setParticipants() {
   this.participants = [...ids];
 });
 
+/* ----------------------------------------------------------------- Treat */
+
+/**
+ * A snack in the stash — a box of KitKats, a tray of Dairy Milk.
+ *
+ * Personal to whoever added it. `quantity` is how many are left; taking one
+ * decrements it and bumps `takenCount`. The logo fields are filled once, when
+ * the treat is added, from the name the person typed (see utils/treats.js) —
+ * `logoUrl` is the nicest mark we could find and `logoFallbackUrl` a plainer
+ * one, with `emoji` on `color` as the guaranteed last resort the client draws
+ * when neither image loads.
+ */
+const treatSchema = new Schema(
+  {
+    owner: { ...ref('User'), required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 80 },
+    brand: { type: String, default: '', trim: true, maxlength: 80 },
+    emoji: { type: String, default: '🍫', maxlength: 8 },
+    /** Brand colour as #RRGGBB — backs the fallback disc the logo sits on. */
+    color: { type: String, default: '#7a4b2b', trim: true, maxlength: 16 },
+    logoUrl: { type: String, default: '', trim: true, maxlength: 600 },
+    logoFallbackUrl: { type: String, default: '', trim: true, maxlength: 600 },
+    quantity: { type: Number, default: 0, min: 0 },
+    takenCount: { type: Number, default: 0, min: 0 },
+    lastTakenAt: { type: Date, default: null },
+  },
+  baseOptions,
+);
+treatSchema.index({ owner: 1, createdAt: -1 });
+
 /* ------------------------------------------------------------ Settlement */
 
 const settlementSchema = new Schema(
@@ -497,12 +527,17 @@ const notificationSchema = new Schema(
         'friend_request',
         'friend_accepted',
         'account_closed',
+        'treat_taken',
       ],
       required: true,
     },
     title: { type: String, required: true },
     body: { type: String, default: '' },
-    entityType: { type: String, enum: ['group', 'friend', 'list', 'expense', null], default: null },
+    entityType: {
+      type: String,
+      enum: ['group', 'friend', 'list', 'expense', 'treat', null],
+      default: null,
+    },
     entityId: { type: String, default: null },
     read: { type: Boolean, default: false },
   },
@@ -604,6 +639,7 @@ module.exports = {
   ExchangeRate: model('ExchangeRate', exchangeRateSchema),
   PushSubscription: model('PushSubscription', pushSubscriptionSchema),
   Expense: model('Expense', expenseSchema),
+  Treat: model('Treat', treatSchema),
   Settlement: model('Settlement', settlementSchema),
   ShoppingList: model('ShoppingList', listSchema),
   Notification: model('Notification', notificationSchema),
